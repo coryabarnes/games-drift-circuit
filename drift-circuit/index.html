@@ -167,6 +167,7 @@
   .cards { grid-template-columns: repeat(8, minmax(0, 1fr)); gap: 8px; max-width: none; }
   .cards button { font-size: clamp(8px, 1.02vw, 16px); padding-inline: 9px; }
   .modes { display: flex; gap: 6px; }
+  #classes { align-items: center; gap: 3px; } #classes button { padding-inline: 11px; } #classes button.on { background: var(--yellow); border-color: var(--yellow); } #classes kbd { margin-left: 5px; }
   .modes button { pointer-events: auto; cursor: pointer; padding: 8px 15px; font: italic 800 14px system-ui, sans-serif; color: var(--bright); background: var(--ink); border: 1px solid color-mix(in srgb, var(--foreground) 30%, transparent); transform: skewX(-10deg); transition: background .15s; }
   .modes button:hover { border-color: var(--bright); }
   .modes button.on { color: var(--background); background: var(--cyan); border-color: var(--cyan); }
@@ -259,9 +260,9 @@
     <p class="lead">Grab capsules and fire what you find. Drift for turbos, glide for the rings, and find the shortcut hidden on every track.</p>
   </div>
   <div>
-    <div class="bar"><p class="go" id="go">PRESS SPACE TO RACE</p><div class="modes"><button id="mode-single">SINGLE RACE</button><button id="mode-cup">GRAND PRIX</button><button id="mode-battle">BATTLE</button><button id="mode-driver"></button><button id="mode-garage">GARAGE <kbd>G</kbd></button></div><p>Rivals <span class="key">▲</span> <b id="rivals"></b> <span class="key">▼</span></p><p class="dim track-blurb"></p><p id="tally"></p></div>
+    <div class="bar"><p class="go" id="go">PRESS SPACE TO RACE</p><div class="modes"><button id="mode-single">SINGLE RACE</button><button id="mode-cup">GRAND PRIX</button><button id="mode-battle">BATTLE</button><button id="mode-driver"></button><button id="mode-garage">GARAGE <kbd>G</kbd></button></div><div class="modes" id="classes"><button data-cc="0">50cc</button><button data-cc="1">100cc</button><button data-cc="2">150cc</button><kbd>B</kbd></div><p>Rivals <span class="key">▲</span> <b id="rivals"></b> <span class="key">▼</span></p><p class="dim track-blurb"></p><p id="tally"></p></div>
     <p id="gpline"></p><div class="cards"></div>
-    <p class="dim hints"><kbd>←</kbd><kbd>→</kbd> track, steer &nbsp; <kbd>Tab</kbd> mode &nbsp; <kbd>V</kbd> driver &nbsp; <kbd>↑</kbd> throttle &nbsp; <kbd>Space</kbd> hold in a turn to drift &nbsp; <kbd>Shift</kbd> nitro &nbsp; <kbd>F</kbd> use item &nbsp; <kbd>?</kbd> all controls</p>
+    <p class="dim hints"><kbd>←</kbd><kbd>→</kbd> track, steer &nbsp; <kbd>Tab</kbd> mode &nbsp; <kbd>B</kbd> speed &nbsp; <kbd>V</kbd> driver &nbsp; <kbd>↑</kbd> throttle &nbsp; <kbd>Space</kbd> hold in a turn to drift &nbsp; <kbd>Shift</kbd> nitro &nbsp; <kbd>F</kbd> use item &nbsp; <kbd>?</kbd> all controls</p>
   </div>
 </div></div>
 
@@ -304,6 +305,7 @@
     <tr><td class="key">Esc / P</td><td>Pause, resume, back to all games · R restarts while paused</td></tr>
     <tr><td class="key">Gamepad</td><td>Stick steers · RT throttle · LT brake · A drift · B / RB nitro · LB item · X garage · Y mode · Start pauses</td></tr>
     <tr><td class="key">G / V / Tab / T</td><td>Garage · next driver · single race, Grand Prix or battle · back to the title screen after a race</td></tr>
+    <tr><td class="key">B</td><td>Speed class: 50cc, 100cc or 150cc, each with its own best times and medals</td></tr>
     <tr><td class="key">M / N / C</td><td>All sound / music / CRT scanlines on or off</td></tr>
     <tr><td class="key">?</td><td>This help</td></tr>
   </table>
@@ -551,8 +553,13 @@ const TRACKS = [
 // Gold, silver and bronze times.
 const MEDALS4 = [[79.5, 84, 92], [68.5, 73.5, 81.5], [70, 74.5, 82.5], [93.5, 98.5, 108], [96, 101.5, 110.5], [88, 93, 101], [82, 86.5, 94.5], [81.5, 86, 94]];      // for the old four-lap races
 const MEDALS = MEDALS4.map(row => row.map(t => Math.round(t * 3.24) / 2));
-const bestKey = k => `best6-${k}`;       // six-lap times; medals already won over four laps still count in the garage
-const medalOf = (n, t) => t === null ? 0 : MEDALS[n].filter(m => t <= m).length;
+// Engine classes: [name, pace]. The whole race runs at this pace, so jumps, corners and rivals stay as tuned; 150cc is full speed.
+const CLASSES = [['50cc', 0.7], ['100cc', 0.85], ['150cc', 1]];
+let cc = FIXED_SEED ? 2 : THREE.MathUtils.clamp(saved.get('cc', 2) | 0, 0, 2), PACE = CLASSES[cc][1];
+const realT = t => t / PACE;              // race time runs at the class's pace; clocks and records show real seconds
+const goalsOf = (n, c = cc) => MEDALS[n].map(t => t / CLASSES[c][1]);
+const bestKey = (k, c = cc) => `best6-${k}` + (c === 2 ? '' : `-${CLASSES[c][0]}`);       // six-lap times, kept per class; medals already won over four laps still count in the garage
+const medalOf = (n, t, c = cc) => t === null ? 0 : goalsOf(n, c).filter(m => t <= m).length;
 const DIFFS = [['CRUISER', 0.93], ['RACER', 1], ['LEGEND', 1.05]];
 let diff = FIXED_SEED ? 1 : THREE.MathUtils.clamp(saved.get('rivals', 1) | 0, 0, 2);
 
@@ -2588,7 +2595,7 @@ function arenaWalls(x, z, rad, push) {
 function hop(o, dt) { if (o.hgt <= 0 && o.vy <= 0) return 0; o.hgt += o.vy * dt; o.vy -= 25 * dt; if (o.hgt > 0) return 0; const hit = -o.vy; o.hgt = 0; o.vy = 0; return hit; }
 function battleStep(dt) {
   if (battleOver) { if ((battleOver -= dt) <= 0) endBattle(); }
-  score = Math.max(0, BATTLE_T - raceTime);
+  score = Math.max(0, BATTLE_T - realT(raceTime));
   if (!P.dead) {
     const { vF } = drive(dt);
     arenaWalls(P.x, P.z, 1.5, (nx, nz, deep) => {
@@ -2615,7 +2622,7 @@ function battleStep(dt) {
   stepItems(dt);
   if (P.dead) P.speed = 0;
   const alive = racers.filter(r => !r.dead);
-  if (!battleOver && (P.dead || alive.length < 2 || raceTime >= BATTLE_T)) { battleOver = 1.5; if (!P.dead && alive.length < 2) { banner('LAST ONE ROLLING!', 1.4, PALETTE.yellow); bullet = 0.5; } else if (!P.dead) banner('TIME!', 1.3, PALETTE.yellow); }
+  if (!battleOver && (P.dead || alive.length < 2 || realT(raceTime) >= BATTLE_T)) { battleOver = 1.5; if (!P.dead && alive.length < 2) { banner('LAST ONE ROLLING!', 1.4, PALETTE.yellow); bullet = 0.5; } else if (!P.dead) banner('TIME!', 1.3, PALETTE.yellow); }
 }
 // A rival in the arena: fetch a capsule, pick a victim, line it up.
 function brawl(ai, dt) {
@@ -2646,7 +2653,7 @@ const battleRank = () => [...racers].sort((a, b) => a.dead - b.dead || b.deadAt 
 function endBattle() {
   battleOver = 0; finished = true; const rows = battleRank(), place = rows.indexOf(P) + 1, keep = best, wins = FIXED_SEED ? 0 : saved.get('battlewins', 0) + (place === 1 ? 1 : 0); if (!FIXED_SEED && place === 1) saved.set('battlewins', wins);
   $('results').innerHTML = rows.map((r, k) => `<tr class="${r === P ? 'me' : ''}" style="--dot:${hueOf(r)}"><td>${k + 1}</td><td>${nameOf(r)}</td><td><span class="pips">${[0, 1, 2].map(q => `<i class="${q < r.hp ? 'on' : ''}"></i>`).join('')}</span> &nbsp; ${r.pops ?? 0} hit${r.pops === 1 ? '' : 's'}</td></tr>`).join('');
-  best = -1; endRound(true, { title: place === 1 ? 'LAST ONE ROLLING!' : `${ord(place).toUpperCase()} PLACE`, detail: `Battle · ${TRACKS[trackIndex].name} · ${fmt(Math.min(BATTLE_T, raceTime))}` }); best = keep;
+  best = -1; endRound(true, { title: place === 1 ? 'LAST ONE ROLLING!' : `${ord(place).toUpperCase()} PLACE`, detail: `Battle · ${TRACKS[trackIndex].name} · ${fmt(Math.min(BATTLE_T, realT(raceTime)))}` }); best = keep;
   $('over-style').innerHTML = `Hits landed <b>${P.pops ?? 0}</b> · Style <b>${P.style.toLocaleString('en')}</b>${wins ? ` · Battles won <b>${wins}</b>` : ''}`; $('over-next').innerHTML = 'Press <kbd>Space</kbd> to battle again &nbsp; <kbd>T</kbd> title screen';
   shots = []; P.car.visible = true; P.dead = false; Object.assign(P, { px: P.x, py: ARENA_Y, y: ARENA_Y, pz: P.z, ph: P.h, hgt: 0, drift: 0, boost: 0, over: 0, shield: 0, emp: 0, spinT: 0, burning: false, brake: false, speed: 0, danger: null }); for (const id of ['banner', 'toast']) $(id).getAnimations().forEach(a => a.cancel()); $('hint').classList.remove('show');
   (place === 1 ? [523, 659, 784, 1047, 1319] : [440, 554, 659]).forEach((f, k) => setTimeout(() => { sound(f, 0.6, 'square', f, 0.07); sound(f / 2, 0.6, 'triangle', f / 2, 0.1); }, k * 110)); flash(WHITE, 0.5); shot = -1; confettiT = place === 1 ? 6 : 0;
@@ -2681,7 +2688,7 @@ const paintOf = k => k === 'ghost' ? mix('foreground', '#ffffff', 0.75) : k === 
 const PRISM = ['red', 'orange', 'yellow', 'green', 'cyan', 'blue', 'magenta'].map(k => col(k)), _prism = new THREE.Color();
 const prism = t => { t = ((t % 7) + 7) % 7; const i = Math.floor(t); return _prism.copy(PRISM[i]).lerp(PRISM[(i + 1) % 7], t - i); };
 let ride = { driver: 'ace', body: 'apex', paint: 'accent', glow: 'match', trail: 'classic', ...(FIXED_SEED ? {} : Object(saved.get('ride', {}))) }, trying = null, garageOpen = false, garageRow = 0, gp = null, gpMode = false, lastGp = null;
-const medalPoints = () => TRACKS.reduce((sum, _, k) => { const old = saved.get(`best4-${k}`, null); return sum + Math.max(medalOf(k, saved.get(bestKey(k), null)), old === null ? 0 : MEDALS4[k].filter(m => old <= m).length); }, 0), cupBest = () => FIXED_SEED ? 9 : saved.get('cup', 9);
+const medalPoints = () => TRACKS.reduce((sum, _, k) => { const old = saved.get(`best4-${k}`, null); return sum + Math.max(...CLASSES.map((_, c) => medalOf(k, saved.get(bestKey(k, c), null), c)), old === null ? 0 : MEDALS4[k].filter(m => old <= m).length); }, 0), cupBest = () => FIXED_SEED ? 9 : saved.get('cup', 9);
 const isOpen = ([, , need, cup]) => cup ? cupBest() <= need : medalPoints() >= need, needText = ([, , need, cup]) => cup ? ['', 'Win a Grand Prix', 'Finish a Grand Prix 2nd or better', 'Finish a Grand Prix 3rd or better'][need] : `${need} medal point${need > 1 ? 's' : ''} (you have ${medalPoints()})`;
 for (const k of Object.keys(GARAGE)) if (!GARAGE[k][1].some(it => it[0] === ride[k] && isOpen(it))) ride[k] = GARAGE[k][1][0][0];
 function dressCar() {
@@ -2807,11 +2814,17 @@ function build() {
   $('title').querySelector('.cards').innerHTML = TRACKS.map(trackCard).join('');
   for (const b of document.querySelectorAll('[data-track]')) b.addEventListener('click', () => { _unlockSound(); if (gpMode) return; setTrack(Number(b.dataset.track)); sound(520, 0.06, 'triangle', 660); });
   $('mode-single').addEventListener('click', () => { _unlockSound(); if (gpMode || battleMode) setMode(false); }); $('mode-battle').addEventListener('click', () => { _unlockSound(); if (!battleMode) setMode('battle'); }); $('mode-driver').addEventListener('click', () => { _unlockSound(); nextDriver(); }); $('mode-cup').addEventListener('click', () => { _unlockSound(); if (!gpMode) setMode(true); }); $('mode-garage').addEventListener('click', () => { _unlockSound(); openGarage(true); });
+  for (const b of document.querySelectorAll('[data-cc]')) b.addEventListener('click', () => { _unlockSound(); setClass(Number(b.dataset.cc)); });
   $('garage-rows').addEventListener('click', event => { const b = event.target.closest('[data-step]'); if (b) garageStep(Number(b.closest('[data-row]').dataset.row), Number(b.dataset.step)); });
   setTrack(trackIndex);
   trackMusicOn = saved.get('music', true);
 }
 
+function setClass(n) {
+  cc = (n + CLASSES.length) % CLASSES.length; PACE = CLASSES[cc][1]; if (!FIXED_SEED) saved.set('cc', cc);
+  best = saved.get(bestKey(trackIndex), null); $('best').textContent = best === null ? '—' : formatScore(best);
+  setTrackLabels(); sound(260 + cc * 130, 0.12, 'sawtooth', 420 + cc * 240, 0.07);
+}
 function setTrack(n) {
   trackIndex = (n + TRACKS.length) % TRACKS.length;
   if (!FIXED_SEED && !gpMode) saved.set('track', trackIndex);
@@ -2837,8 +2850,9 @@ function prepare() {
 }
 function setTrackLabels() {
   for (const el of document.querySelectorAll('.track-blurb')) el.textContent = TRACKS[trackIndex].blurb;
-  document.querySelectorAll('[data-track]').forEach((b, k) => { const t = saved.get(bestKey(k), null); b.classList.toggle('on', k === trackIndex); b.querySelector('small').textContent = t === null ? `Gold ${fmt(MEDALS[k][0])}` : `Best ${fmt(t)}`; b.querySelector('.medal').className = `medal m${medalOf(k, t)}`; });
+  document.querySelectorAll('[data-track]').forEach((b, k) => { const t = saved.get(bestKey(k), null); b.classList.toggle('on', k === trackIndex); b.querySelector('small').textContent = t === null ? `Gold ${fmt(goalsOf(k)[0])}` : `Best ${fmt(t)}`; b.querySelector('.medal').className = `medal m${medalOf(k, t)}`; });
   $('rivals').textContent = DIFFS[diff][0]; modeLabels();
+  document.querySelectorAll('[data-cc]').forEach((b, k) => b.classList.toggle('on', k === cc));
   const won = TRACKS.map((_, k) => medalOf(k, saved.get(bestKey(k), null)));
   $('tally').innerHTML = won.some(Boolean) ? 'MEDALS' + [3, 2, 1].map(m => { const c = won.filter(w => w === m).length; return c ? `<i class="medal m${m}"></i>${c}` : ''; }).join('') : '';
 }
@@ -2864,6 +2878,7 @@ function screenInput(code) {
     diff = THREE.MathUtils.clamp(diff + (ACTIONS.up.includes(code) ? 1 : -1), 0, 2); if (!FIXED_SEED) saved.set('rivals', diff);
     setTrackLabels(); sound(330 + diff * 110, 0.08, 'square', 440 + diff * 160, 0.08); return true;
   }
+  if (code === 'KeyB') { if (state !== 'title') toTitle(); else setClass(cc + 1); return true; }
   if (code === 'KeyV') { nextDriver(); return true; }
   if (code === 'KeyC') { toggleCrt(); return true; }
   if (code === 'KeyN') { toggleMusic(); return true; }
@@ -2975,7 +2990,7 @@ const AI_TOP = 76;
 function drive(dt) {
   const K = kit(), out = P.spinT > 0, dead = P.emp > 0;
   const steer = out ? 0 : (isHeld('right') ? 1 : 0) - (isHeld('left') ? 1 : 0);
-  P.steer += (steer - P.steer) * (1 - Math.exp(-(steer ? 13 : 18) * dt));
+  P.steer += (steer - P.steer) * (1 - Math.exp(-(steer ? 13 : 18) * realT(dt)));
   const gas = isHeld('up') && !out, brake = isHeld('down') && !out && !P.glide;
   P.sink = isHeld('action') ? 11 : isHeld('down') ? 3.2 : 5.5;
   let fx = Math.sin(P.h), fz = Math.cos(P.h);
@@ -3039,6 +3054,7 @@ function update(dt) {
   if (battle) for (const ai of rivals) Object.assign(ai, { px: ai.x, py: ai.y, pz: ai.z, ph: ai.h });
   if (hitT > 0) { hitT -= dt; return; }
   if (bullet > 0) { bullet -= dt; dt *= 0.3; }
+  if (raceTime >= 0) dt *= PACE;         // the countdown keeps its own time
   raceTime += dt;
   if (raceTime < 0) {
     const n = Math.ceil(raceTime);
@@ -3057,7 +3073,7 @@ function update(dt) {
     else banner('GO!', 1, PALETTE.green);
     if (trackMusicOn && !_muted) { $('tapename').textContent = TUNES[trackIndex].name; $('tape').animate([{ opacity: 0, transform: 'translateX(-80px)' }, { opacity: 1, transform: 'none', offset: 0.08 }, { opacity: 1, offset: 0.9 }, { opacity: 0, transform: 'translateX(-40px)' }], { duration: 4500 }); }
   }
-  score = raceTime;
+  score = realT(raceTime);
 
   if (battle) return battleStep(dt);
 
@@ -3111,7 +3127,7 @@ function update(dt) {
   const lap = Math.floor(P.prog / tr.length);
   if (lap > P.lap) {
     if (P.lap >= 0) {
-      const t = raceTime - lapStart, d = bestLap === null ? null : t - bestLap;
+      const t = realT(raceTime - lapStart), d = bestLap === null ? null : t - bestLap;
       toast(`LAP ${fmt(t)}${d === null ? '' : `   ${d < 0 ? '−' : '+'}${Math.abs(d).toFixed(2)}`}`, d === null ? 'inherit' : d < 0 ? PALETTE.green : PALETTE.red);
       if (bestLap === null || t < bestLap) bestLap = t;
       lapStart = raceTime;
@@ -3244,25 +3260,25 @@ function takedown(ai, how) {
 const placeNow = () => 1 + rivals.filter(ai => ai.done || ai.s > P.prog).length;
 
 function finish() {
-  const place = 1 + rivals.filter(ai => ai.done).length, dist = LAPS * track.length;
+  const place = 1 + rivals.filter(ai => ai.done).length, dist = LAPS * track.length, total = realT(raceTime);
   finished = true;
   const prev = best, pointsWas = medalPoints(), cupWas = cupBest(), cup = gpMode; if (cup) best = -1;   // Grand Prix races are shorter, so they set no records
   P.cut = null; for (const ai of rivals) { ai.cut = false; ai.wreck = 0; }
   shots = []; for (const r of racers) { r.over = r.shield = r.emp = r.spinT = r.roll = 0; r.item = null; } P.glide = 0; P.gliding = false; P.danger = null;
   // Rivals still out on the road are timed by the pace they have kept.
-  const rows = [{ name: 'YOU', time: raceTime, me: true, color: 'accent' }, ...rivals.map(ai => ({ name: ai.name, color: ai.color, time: ai.time ?? raceTime + Math.max(0.05, (dist - ai.s) / Math.max(40, ai.s / raceTime)) }))].sort((a, b) => a.time - b.time);
+  const rows = [{ name: 'YOU', time: total, me: true, color: 'accent' }, ...rivals.map(ai => ({ name: ai.name, color: ai.color, time: realT(ai.time ?? raceTime + Math.max(0.05, (dist - ai.s) / Math.max(40, ai.s / raceTime))) }))].sort((a, b) => a.time - b.time);
   $('results').innerHTML = rows.map((r, k) => `<tr class="${r.me ? 'me' : ''}" style="--dot:${PALETTE[r.color]}"><td>${k + 1}</td><td>${r.name}</td><td>${k ? '+' + (r.time - rows[0].time).toFixed(2) : fmt(r.time)}</td></tr>`).join('');
   endRound(true, {
     title: place === 1 ? 'VICTORY!' : `${ord(place).toUpperCase()} PLACE`,
-    detail: `${TRACKS[trackIndex].name} · ${fmt(raceTime)} · best lap ${fmt(bestLap ?? raceTime)}`,
+    detail: `${TRACKS[trackIndex].name} · ${CLASSES[cc][0]} · ${fmt(total)} · best lap ${fmt(bestLap ?? total)}`,
   });
   if (cup) best = prev;
-  const medal = cup ? 0 : medalOf(trackIndex, raceTime), rank = P.style > 34000 ? 'S' : P.style > 22000 ? 'A' : P.style > 11000 ? 'B' : 'C';
-  $('over-style').innerHTML = `Style <b>${P.style.toLocaleString('en')}</b> · rank <b class="key">${rank}</b>${P.takedowns ? ` · Takedowns <b>${P.takedowns}</b>` : ''}${P.cuts ? ` · Shortcuts <b>${P.cuts}</b>` : ''}${P.hits ? ` · Item hits <b>${P.hits}</b>` : ''}<br>` + (cup ? '' : (medal ? `<i class="medal big m${medal}"></i><b class="key">${['', 'BRONZE', 'SILVER', 'GOLD'][medal]} MEDAL</b>` : '') + (medal < 3 ? `${medal ? ' · ' : ''}${['Bronze', 'Silver', 'Gold'][medal]} needs ${fmt(MEDALS[trackIndex][2 - medal])}` : ''));
+  const medal = cup ? 0 : medalOf(trackIndex, total), rank = P.style > 34000 ? 'S' : P.style > 22000 ? 'A' : P.style > 11000 ? 'B' : 'C';
+  $('over-style').innerHTML = `Style <b>${P.style.toLocaleString('en')}</b> · rank <b class="key">${rank}</b>${P.takedowns ? ` · Takedowns <b>${P.takedowns}</b>` : ''}${P.cuts ? ` · Shortcuts <b>${P.cuts}</b>` : ''}${P.hits ? ` · Item hits <b>${P.hits}</b>` : ''}<br>` + (cup ? '' : (medal ? `<i class="medal big m${medal}"></i><b class="key">${['', 'BRONZE', 'SILVER', 'GOLD'][medal]} MEDAL</b>` : '') + (medal < 3 ? `${medal ? ' · ' : ''}${['Bronze', 'Silver', 'Gold'][medal]} needs ${fmt(goalsOf(trackIndex)[2 - medal])}` : ''));
   slowT = 1.5; glitchV = 0.4; P.hgt = 0; P.burning = false; $('hint').classList.remove('show');
   if (best !== prev) $('over-best').textContent = prev === null ? 'NEW RECORD!' : `NEW RECORD!  −${(prev - best).toFixed(2)}s`;
   if (best !== prev) saved.set(bestKey(trackIndex), best);
-  const final = cup ? gpFinish(rows, rivals.every(ai => (bestLap ?? raceTime) < (ai.time ?? raceTime) / LAPS)) : 0;
+  const final = cup ? gpFinish(rows, rivals.every(ai => (bestLap ?? total) < realT(ai.time ?? raceTime) / LAPS)) : 0;
   if (final) { $('over-title').textContent = ['', 'CHAMPION!', 'RUNNER-UP', 'THIRD OVERALL', 'CUP COMPLETE'][final]; $('over-detail').textContent = `Grand Prix finished · last race ${ord(place)}`; if (final === 1) confettiT = 9; }
   if (!FIXED_SEED) { const points = medalPoints(), now = cupBest(), fresh = Object.values(GARAGE).flatMap(([, items]) => items.filter(it => it[3] ? now <= it[2] && cupWas > it[2] : it[2] > pointsWas && it[2] <= points)); if (fresh.length) $('over-style').insertAdjacentHTML('beforeend', `<span class="unlock">UNLOCKED: ${fresh.map(it => it[1]).join(', ')} · G opens the garage</span>`); }
   $('over-next').innerHTML = `Press <kbd>Space</kbd> ${!cup ? 'to race again' : final ? 'to finish' : `for round ${gp.round + 1}: ${TRACKS[gp.round].name}`} &nbsp; <kbd>T</kbd> title screen`;
@@ -3453,11 +3469,12 @@ function draw(dt, alpha = 1) {
   if (!ready && state !== 'playing' && state !== 'paused') dt = 0;
   pollPad();
   if (_muted !== mutedWas) { mutedWas = _muted; toast(_muted ? 'SOUND OFF' : 'SOUND ON'); }
-  if (state + _muted + trackMusicOn !== stateWas) { stateWas = state + _muted + trackMusicOn; if (state === 'paused') $('pause-status').textContent = `${TRACKS[trackIndex].name} · ${battle ? 'BATTLE' : `LAP ${Math.min(LAPS, Math.max(1, P.lap + 1))}/${LAPS}`} · SOUND ${_muted ? 'OFF' : 'ON'} (M) · MUSIC ${trackMusicOn ? 'ON' : 'OFF'} (N)`; }
+  if (state + _muted + trackMusicOn !== stateWas) { stateWas = state + _muted + trackMusicOn; if (state === 'paused') $('pause-status').textContent = `${TRACKS[trackIndex].name} · ${CLASSES[cc][0]} · ${battle ? 'BATTLE' : `LAP ${Math.min(LAPS, Math.max(1, P.lap + 1))}/${LAPS}`} · SOUND ${_muted ? 'OFF' : 'ON'} (M) · MUSIC ${trackMusicOn ? 'ON' : 'OFF'} (N)`; }
   document.body.classList.toggle('loading', !ready);
   const tr = track, view = state === 'help' ? _helpFrom : state, running = state === 'playing', racing = view === 'playing' || view === 'paused';
   const a = running ? Math.min(1, alpha) : 1, now = performance.now() / 1000, real = dt;
   if (running) dt *= hitT > 0 ? 0.03 : bullet > 0 ? 0.3 : 1;
+  if (racing ? raceTime >= 0 : view !== 'title') dt *= PACE;
   if (slowT > 0 && !racing) { slowT -= dt; dt *= 0.28; }           // the finish, in slow motion
   document.body.classList.toggle('fighting', battle);
   if (battle) { drawArena(dt, now); if (!racing) { P.ph = P.h += dt * (confettiT > 0 ? 2.6 : 0); if (confettiT > 0) tyreSmoke(P.car, 6, P.h, null, 0.9); } } else if (!racing) cruise(dt, view === 'title' ? 'title' : 'after');
@@ -3677,7 +3694,7 @@ function drawHud(tier) {
   if (battle) battleHud(); else {
   const place = placeNow(), lap = Math.min(LAPS, Math.max(1, P.lap + 1));
   const rows = [{ s: P.prog, name: 'YOU', color: 'accent', me: true }, ...rivals].sort((p, q) => q.s - p.s);
-  const gaps = rows.map((r, k) => k ? `+${Math.max(0, (rows[0].s - r.s) / Math.max(25, r.me ? P.speed : r.v)).toFixed(1)}` : '');
+  const gaps = rows.map((r, k) => k ? `+${Math.max(0, (rows[0].s - r.s) / Math.max(25, r.me ? P.speed : r.v) / PACE).toFixed(1)}` : '');
   const key = place + '|' + lap + rows.map((r, k) => r.name + (raceTime > 0 ? gaps[k] : '')).join();
   if (key !== _hudKey && (raceTime < 0 || Math.floor(raceTime * 5) !== drawHud.tick || !_hudKey)) {
     _hudKey = key; drawHud.tick = Math.floor(raceTime * 5);
@@ -3686,7 +3703,7 @@ function drawHud(tier) {
     $('board').innerHTML = rows.map((r, k) => `<div class="${r.me ? 'me' : ''}" style="border-color:${PALETTE[r.color]}">${r.name}<span>${raceTime > 0 ? gaps[k] : ''}</span></div>`).join('');
   }
   $('lapfill').style.transform = `scaleX(${THREE.MathUtils.clamp(P.prog / track.length - Math.max(0, P.lap), 0, 1)})`;
-  $('laptime').textContent = raceTime > 0 ? `LAP ${fmt(raceTime - lapStart)}${bestLap === null ? '' : ` · FASTEST ${fmt(bestLap)}`}` : '';
+  $('laptime').textContent = raceTime > 0 ? `LAP ${fmt(realT(raceTime - lapStart))}${bestLap === null ? '' : ` · FASTEST ${fmt(bestLap)}`}` : '';
   }
   $('draft').style.opacity = P.boost > 0 ? 0 : P.draft;
   $('nitrofill').style.transform = `scaleX(${P.nitro.toFixed(3)})`; $('nitro').classList.toggle('ready', P.nitro > 0.12 || P.burning); $('nitro').classList.toggle('full', P.nitro > 0.995);
@@ -3715,7 +3732,7 @@ function drawDial(tier) {
     if (charge > a) { g.lineWidth = 20; g.strokeStyle = P.boost > 0 ? css(P.boostColor ?? col('orange')) : TIER_CSS[tier]; g.beginPath(); g.arc(c, c, 216, A0 + SW * a, A0 + SW * Math.min(b, charge)); g.stroke(); }
   }
   g.textAlign = 'center'; g.textBaseline = 'alphabetic'; g.fillStyle = INK.text;
-  g.font = `italic 900 124px ${FACE}`; g.fillText(Math.round(Math.max(0, P.speed) * 3.6), c - 6, c + 38);
+  g.font = `italic 900 124px ${FACE}`; g.fillText(Math.round(Math.max(0, P.speed) * PACE * 3.6), c - 6, c + 38);
   g.font = `700 26px ${FACE}`; g.fillStyle = INK.line; g.fillText('KM/H', c, c + 78);
   g.font = `italic 900 58px ${FACE}`; g.fillStyle = P.rpm > 0.93 ? PALETTE.red : PALETTE.accent; g.fillText(P.speed < -0.5 ? 'R' : raceTime < 0 ? 'N' : P.gear, c, c + 152);
   g.font = `italic 900 28px ${FACE}`; g.fillStyle = P.boost > 0 ? css(P.boostColor ?? col('orange')) : P.drift ? TIER_CSS[tier] : INK.line;
